@@ -6,7 +6,8 @@ import IOKit
 final class Status {
     private let power: Power
     private let thermometer = Thermometer()
-    private var heat: Heat { Heat(celsius: thermometer.celsius, verdict: ProcessInfo.processInfo.thermalState) }
+    private let cores = Cores()
+    private var heat: Heat { heat(of: nil) }
 
     /// Runs while at least one of the two switches is on.
     private var onTime: Stopwatch?
@@ -48,6 +49,33 @@ final class Status {
         return ["\(battery.percent)%", detail].compactMap { $0 }.joined(separator: ", ")
     }
 
+    var memory: String? {
+        guard let memory = Memory() else { return nil }
+        let used = memory.used.formatted(.number.precision(.fractionLength(1)))
+        let total = memory.total.formatted(.number.precision(.fractionLength(0...1)))
+        let word: String? = switch memory.pressure {
+        case 1: "normal"
+        case 2: "high"
+        case 4: "too high"
+        default: nil
+        }
+        return ["\(used) of \(total) GB", word].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The processor's cores, from fast to slow. How busy they are is measured from one call to the next.
+    func measureCores() -> [CoreGroup] {
+        let load = cores.load()
+        return cores.kinds.map { kind in
+            let heat = heat(of: kind.sensors)
+            return CoreGroup(name: kind.name, degrees: kind.sensors == nil ? nil : heat.celsius.map { text($0) },
+                             heat: heat, load: kind.cores.map { load[$0] })
+        }
+    }
+
+    private func heat(of sensors: Thermometer.Sensors?) -> Heat {
+        Heat(celsius: thermometer.celsius(of: sensors), verdict: ProcessInfo.processInfo.thermalState)
+    }
+
     // MARK: While the lid was closed
 
     var lastLidClose: String? {
@@ -81,9 +109,14 @@ final class Status {
         default: "too hot"
         }
         guard let celsius = heat.celsius else { return word.prefix(1).uppercased() + word.dropFirst() }
-        let unit = UnitTemperature(forLocale: .current, usage: .weather) // °C or °F, as chosen in System Settings
+        return "\(text(celsius)), \(word)"
+    }
+
+    /// Like "64°C" or "147°F", as chosen in System Settings.
+    private func text(_ celsius: Double) -> String {
+        let unit = UnitTemperature(forLocale: .current, usage: .weather)
         let degrees = Measurement(value: celsius, unit: UnitTemperature.celsius).converted(to: unit).value
-        return "\(Int(degrees.rounded()))\(unit.symbol), \(word)"
+        return "\(Int(degrees.rounded()))\(unit.symbol)"
     }
 }
 
@@ -107,6 +140,12 @@ struct Heat {
     let celsius: Double?
     let verdict: ProcessInfo.ThermalState
 
+    /// From 0 at 40°C to 1 at 105°C, which is about as hot as a processor gets. Without degrees, the verdict decides.
+    var level: Double {
+        guard let celsius else { return Double(verdict.rawValue + 1) / 4 }
+        return min(max((celsius - 40) / 65, 0), 1)
+    }
+
     /// The highest of both.
     func combined(with other: Heat) -> Heat {
         Heat(celsius: [celsius, other.celsius].compactMap { $0 }.max(),
@@ -127,34 +166,164 @@ struct Stopwatch {
     mutating func stop() { end = (.now, .now) }
 }
 
+/// How much memory (RAM) is in use.
+struct Memory {
+    /// In gigabytes, and counted like Activity Monitor does: everything that isn't free or just holding copies of files.
+    let used: Double
+    let total: Double
+    /// macOS's own verdict, the memory pressure in Activity Monitor: 1 is green, 2 is yellow, 4 is red.
+    private(set) var pressure: Int32 = 0
+
+    init?() {
+        var pages = vm_statistics64(), count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / 4)
+        let result = withUnsafeMutablePointer(to: &pages) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(host, HOST_VM_INFO64, $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        let unused = Double(pages.free_count) - Double(pages.speculative_count) + Double(pages.external_page_count)
+        total = Double(ProcessInfo.processInfo.physicalMemory) / 0x4000_0000
+        used = total - unused * Double(vm_kernel_page_size) / 0x4000_0000
+
+        var size = MemoryLayout<Int32>.size
+        sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &size, nil, 0)
+    }
+}
+
+/// For asking macOS about the whole Mac.
+private let host = mach_host_self()
+
+/// Cores of the same kind, the way the menu shows them.
+struct CoreGroup {
+    /// Like "Performance". Nil if this Mac has only one kind.
+    let name: String?
+    /// Nil if these cores don't have sensors of their own.
+    let degrees: String?
+    let heat: Heat
+    /// How busy each core is, from 0 to 1.
+    let load: [Double]
+}
+
+/// The processor's cores, and how busy they are.
+final class Cores {
+    struct Kind {
+        let name: String?
+        let cores: [Int]
+        let sensors: Thermometer.Sensors?
+    }
+
+    /// From fast to slow. An M4 has "Performance" and "Efficiency" cores, an M6 also has "Super" ones.
+    private(set) var kinds: [Kind] = []
+
+    private var ticks: [(busy: UInt32, idle: UInt32)] = []
+
+    init() {
+        ticks = readTicks()
+        kinds = findKinds() ?? [Kind(name: nil, cores: Array(ticks.indices), sensors: nil)]
+    }
+
+    /// How busy each core was since the previous call, from 0 to 1.
+    func load() -> [Double] {
+        let before = ticks
+        ticks = readTicks()
+        return zip(before, ticks).map { before, now in
+            let busy = Double(now.busy &- before.busy), idle = Double(now.idle &- before.idle) // the counters can wrap around
+            return busy + idle == 0 ? 0 : busy / (busy + idle)
+        }
+    }
+
+    /// macOS counts how long each core has been busy and idle.
+    private func readTicks() -> [(busy: UInt32, idle: UInt32)] {
+        var count = natural_t(), numbers: processor_info_array_t?, size = mach_msg_type_number_t()
+        guard host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &count, &numbers, &size) == KERN_SUCCESS, let numbers else { return ticks }
+        defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: numbers), vm_size_t(size) * 4) }
+        return (0..<Int(count)).map { core in
+            func ticks(_ state: Int32) -> UInt32 { UInt32(bitPattern: numbers[core * Int(CPU_STATE_MAX) + Int(state)]) }
+            return (ticks(CPU_STATE_USER) &+ ticks(CPU_STATE_SYSTEM) &+ ticks(CPU_STATE_NICE), ticks(CPU_STATE_IDLE))
+        }
+    }
+
+    /// Nil if all cores are the same, like on Intel Macs.
+    private func findKinds() -> [Kind]? {
+        // Every chip numbers its cores in its own order, so go by the letter that macOS gives each core.
+        var letters: [Int: String] = [:]
+        let all = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus")
+        var children = io_iterator_t()
+        IORegistryEntryGetChildIterator(all, "IODeviceTree", &children)
+        while case let core = IOIteratorNext(children), core != 0 {
+            func property(_ name: String) -> Any? { IORegistryEntryCreateCFProperty(core, name as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
+            if let number = property("logical-cpu-id") as? Int, let letter = property("cluster-type") as? Data {
+                letters[number] = String(decoding: letter.prefix(1), as: UTF8.self)
+            }
+            IOObjectRelease(core)
+        }
+        IOObjectRelease(children)
+        IOObjectRelease(all)
+
+        // Both of these go from fast to slow.
+        let kinds = ["P", "M", "E"].filter(letters.values.contains)
+        let names = kinds.indices.compactMap { hardware("hw.perflevel\($0).name") }
+        guard kinds.count > 1, names.count == kinds.count, ticks.indices.allSatisfy({ letters[$0] != nil }) else { return nil }
+
+        // Which sensors are in which cores isn't documented, but it shows when only one kind of core is busy. On these
+        // chips the efficiency cores have their own. On the others they don't, or it isn't clear which ones they are.
+        let chip = hardware("machdep.cpu.brand_string") ?? ""
+        let isKnown = names.count == 2 && names[1] == "Efficiency" && ["M2", "M3", "M4", "M5"].contains { chip.hasPrefix("Apple \($0)") }
+
+        return zip(kinds, names).map { kind, name in
+            Kind(name: name, cores: ticks.indices.filter { letters[$0] == kind },
+                 sensors: !isKnown ? nil : name == "Efficiency" ? .efficiencyCores : .fastCores)
+        }
+    }
+
+    /// What macOS knows about the hardware, like "Apple M4" for the chip.
+    private func hardware(_ name: String) -> String? {
+        var text = [UInt8](repeating: 0, count: 64), size = 64
+        return sysctlbyname(name, &text, &size, nil, 0) == 0 ? String(decoding: text.prefix { $0 != 0 }, as: UTF8.self) : nil
+    }
+}
+
 /// Reads the sensors inside the processor.
 ///
 /// macOS has no official way to get degrees. The chip that manages power and heat (the SMC) does tell them to anyone
 /// who asks, which is how other monitoring apps get them too. On Intel Macs, or if Apple ever closes this off, there
 /// is just no number.
 final class Thermometer {
+    /// The first two letters of a sensor's name: "Tp" and "Te".
+    enum Sensors: UInt32 { case fastCores = 0x5470, efficiencyCores = 0x5465 }
+
     private var smc = io_connect_t()
     private var sensors: [UInt32] = []
+    private var readings: [(sensor: UInt32, celsius: Float)] = []
+    private var readTime = ContinuousClock.now
 
     init() {
         #if arch(arm64)
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         guard IOServiceOpen(service, mach_task_self_, 0, &smc) == KERN_SUCCESS else { return }
         // The names differ per chip, so go through all of them once. There are about 2000, so not on the main thread.
-        DispatchQueue.global(qos: .utility).async { [self] in
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             let count: UInt32 = ask(5, name: 0x234B4559, size: 4, answerAt: 48) ?? 0 // "#KEY"
             let names: [UInt32] = (0..<count.byteSwapped).compactMap { ask(8, index: $0, answerAt: 0) }
-            let cores = names.filter { [0x5470, 0x5465].contains($0 >> 16) } // "Tp.." and "Te..", the two kinds of cores
+            let cores = names.filter { Sensors(rawValue: $0 >> 16) != nil }
             DispatchQueue.main.async { [self] in sensors = cores }
         }
         #endif
     }
 
-    /// The average of all the processor's sensors.
-    var celsius: Double? {
-        let readings: [Float] = sensors.compactMap { ask(5, name: $0, size: 4, answerAt: 48) }
-        let sensible = readings.filter { (10...130).contains($0) } // unused sensors read about 0
-        return sensible.isEmpty ? nil : Double(sensible.reduce(0, +)) / Double(sensible.count)
+    /// The average of these sensors, or of all the processor's sensors.
+    func celsius(of some: Sensors?) -> Double? {
+        // Asking them all takes a few milliseconds, and they only change once a second.
+        if readings.isEmpty || .now - readTime > .milliseconds(500) { readAll() }
+        let values = readings.filter { some == nil || $0.sensor >> 16 == some?.rawValue }.map(\.celsius)
+        return values.isEmpty ? nil : Double(values.reduce(0, +)) / Double(values.count)
+    }
+
+    private func readAll() {
+        readTime = .now
+        readings = sensors.compactMap { sensor in
+            guard let celsius: Float = ask(5, name: sensor, size: 4, answerAt: 48) else { return nil }
+            return (10...130).contains(celsius) ? (sensor, celsius) : nil // unused sensors read about 0
+        }
     }
 
     /// Asks the SMC one thing: 8 is "which sensor has this index", 5 is "what does this sensor read".

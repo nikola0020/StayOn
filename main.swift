@@ -109,6 +109,98 @@ final class StatusRow: NSView {
     }
 }
 
+/// A bar for each core of the processor. The fuller the busier, and the redder the hotter.
+final class CoresRow: NSView {
+    private var groups: [CoreGroup]
+    private let bars: [[CALayer]]
+    private let captions: [NSTextField]
+
+    init(_ groups: [CoreGroup]) {
+        self.groups = groups
+        bars = groups.map { $0.load.map { _ in CALayer() } }
+        captions = groups.map { _ in NSTextField(labelWithString: "") }
+        super.init(frame: NSRect(x: 0, y: 0, width: 0, height: groups.count > 1 ? 61 : 42))
+        autoresizingMask = .width
+        wantsLayer = true
+        for bar in bars.joined() {
+            bar.masksToBounds = true
+            bar.addSublayer(CALayer()) // the part that is filled
+            layer!.addSublayer(bar)
+        }
+        captions.forEach(addSubview)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        writeCaptions()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ groups: [CoreGroup]) {
+        self.groups = groups
+        writeCaptions()
+        needsLayout = true // they can change size
+        CATransaction.setDisableActions(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        fillBars()
+    }
+
+    private func fillBars() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let scale = NSGradient(colors: [.systemBlue, .systemGreen, .systemYellow, .systemOrange, .systemRed])!
+            for (group, bars) in zip(groups, bars) {
+                let color = scale.interpolatedColor(atLocation: group.heat.level)
+                for (load, bar) in zip(group.load, bars) {
+                    bar.backgroundColor = color.withAlphaComponent(0.22).cgColor
+                    bar.sublayers![0].backgroundColor = color.cgColor
+                    bar.sublayers![0].frame = CGRect(x: 0, y: 0, width: bar.bounds.width, height: bar.bounds.height * load)
+                }
+            }
+        }
+    }
+
+    private func writeCaptions() {
+        for (group, caption) in zip(groups, captions) {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+            let text = NSMutableAttributedString(string: group.name ?? "", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+            if let degrees = group.degrees {
+                text.append(NSAttributedString(string: " " + degrees, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            }
+            caption.attributedStringValue = text
+        }
+        // What VoiceOver says instead of the bars.
+        let busy = groups.map { group in
+            let average = group.load.reduce(0, +) / Double(max(group.load.count, 1))
+            return "\(group.name ?? "All") cores \(Int((average * 100).rounded()))% busy" + (group.degrees.map { ", \($0)" } ?? "")
+        }
+        setAccessibilityLabel(busy.joined(separator: ". "))
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        // The more cores a Mac has, the thinner the bars and the space between them.
+        let left = 37.0, right = bounds.width - 14, count = Double(bars.joined().count), gaps = Double(bars.count - 1)
+        let space = min(4, (right - left) / count / 4), spaces = space * (count - gaps - 1)
+        let width = min(24, (right - left - spaces - 16 * gaps) / count)
+        let gap = (right - left - spaces - width * count) / max(gaps, 1)
+
+        var x = left
+        for (bars, caption) in zip(bars, captions) {
+            let isLast = caption == captions.last && captions.count > 1, size = caption.intrinsicContentSize
+            caption.frame = caption.frame(forAlignmentRect: NSRect(origin: NSPoint(x: isLast ? right - size.width : x, y: 6), size: size))
+            for bar in bars {
+                bar.frame = backingAlignedRect(NSRect(x: x, y: bounds.height - 35, width: width, height: 30), options: .alignAllEdgesNearest)
+                bar.cornerRadius = min(4, width / 2)
+                x += width + space
+            }
+            x += gap - space
+        }
+        fillBars()
+    }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let power = Power()
     private let status: Status
@@ -117,8 +209,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var screenRow = SwitchRow("Keep Screen On", symbol: "display", target: self, action: #selector(screenSwitched))
     private lazy var lidRow = SwitchRow("Stay Awake with Lid Closed", symbol: "laptopcomputer", target: self, action: #selector(lidSwitched))
     private lazy var loginRow = SwitchRow("Open at Login", symbol: "power", target: self, action: #selector(loginSwitched))
-    private let nowRows = [StatusRow("Time On", \.timeOn), StatusRow("CPU Temperature", \.temperature), StatusRow("Battery", \.battery)]
-    private let lidCloseRows = [StatusRow("Last Lid Close", \.lastLidClose), StatusRow("Highest Temperature", \.highestTemperature), StatusRow("Battery", \.batteryChange)]
+    private let nowRows = [StatusRow("Time On", \.timeOn), StatusRow("Battery", \.battery), StatusRow("RAM", \.memory), StatusRow("CPU Temperature", \.temperature)]
+    private lazy var coresRow = CoresRow(status.measureCores())
+    private let lidCloseRows = [StatusRow("Last Lid Close", \.lastLidClose), StatusRow("Battery", \.batteryChange), StatusRow("Highest Temperature", \.highestTemperature)]
     private let lidCloseSeparator = NSMenuItem.separator()
     /// Keeps the status rows current while the menu is open.
     private var ticker: Timer?
@@ -129,7 +222,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        menu.items = [item(screenRow), item(lidRow), .separator()] + nowRows.map(item)
+        menu.items = [item(screenRow), item(lidRow), .separator()] + nowRows.map(item) + [item(coresRow)]
             + [lidCloseSeparator] + lidCloseRows.map(item) + [.separator(), item(loginRow)]
         menu.addItem(withTitle: "Quit StayOn", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         menu.delegate = self
@@ -160,10 +253,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lidRow.note = power.stayAwakeWithLidClosed ? power.pauseReason : nil
         loginRow.isOn = SMAppService.mainApp.status == .enabled
         updateStatusRows()
+        coresRow.update(status.measureCores())
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        ticker = Timer(timeInterval: 1, repeats: true) { [unowned self] _ in updateStatusRows() }
+        // The first time comes sooner, because only then the cores have been measured for a moment.
+        ticker = Timer(fire: Date(timeIntervalSinceNow: 0.25), interval: 1, repeats: true) { [unowned self] _ in
+            updateStatusRows()
+            coresRow.update(status.measureCores())
+        }
         RunLoop.main.add(ticker!, forMode: .common) // the default mode is on hold while a menu is open
     }
 

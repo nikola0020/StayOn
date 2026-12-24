@@ -6,7 +6,7 @@
 
 A tiny Mac menu bar app with two switches:<br>keep the screen on, and keep the Mac running with the lid closed.
 
-<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, then the time on, temperature and battery, the same for the last time the lid was closed, and a switch for Open at Login">
+<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, then the time on, battery, RAM, temperature and a bar for each processor core, how the last time with the lid closed went, and a switch for Open at Login">
 
 </div>
 
@@ -51,16 +51,19 @@ Below the switches you can see how it's going:
 | Status | What it tells you |
 | --- | --- |
 | **Time On** | How long StayOn has been on. Time the Mac spent asleep doesn't count. |
-| **CPU Temperature** | The average of the processor's own sensors, and whether macOS calls the Mac normal, warm, hot or too hot. |
 | **Battery** | How full it is, and how long it will last. |
-| **Last Lid Close** | How long the lid was closed and if the Mac stayed on, with the highest temperature and the battery before and after. |
+| **RAM** | How much memory is in use, counted like Activity Monitor does, and whether macOS calls that normal, high or too high. |
+| **CPU Temperature** | The average of the processor's own sensors, and whether macOS calls the Mac normal, warm, hot or too hot. |
+| **The bars** | One for each processor core. The fuller the bar, the busier the core. The color goes from blue when it's cool to red when it's hot. |
+| **Last Lid Close** | How long the lid was closed and if the Mac stayed on, with the battery before and after and the highest temperature. |
 
-On Intel Macs the temperature is just the word, without degrees.
+The fast and the efficient cores each show their own temperature on M2, M3, M4 and the regular M5. On other chips all bars get the color of the average. Intel Macs show the temperature as just the word, without degrees, and often two bars per core.
 
 ## Good to know
 
 - **Don't put it in a bag while it's on.** A closed Mac that is still working gets warm, and in a bag the heat has nowhere to go.
 - **Nothing puts the Mac to sleep while the lid switch is on,** not even Sleep in the Apple menu.
+- **It can't keep the internet on.** If your Mac uses your phone's hotspot, leave the phone next to it, or Claude Code and downloads will stop.
 - **It steps aside when it should.** At 5% battery without a charger, or when the Mac gets critically hot, StayOn lets it sleep until that has passed.
 - **It cleans up after itself.** Normal sleep comes back when you turn the switch off or quit StayOn, and also if the app crashes.
 
