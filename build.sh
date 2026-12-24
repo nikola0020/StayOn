@@ -14,7 +14,7 @@ cp AppIcon.icns LICENSE THIRD-PARTY-NOTICES.txt "$contents/Resources"
 # One app for both Apple Silicon and Intel.
 macos=$(plutil -extract LSMinimumSystemVersion raw Info.plist)
 for cpu in arm64 x86_64; do
-    xcrun swiftc -O -target "$cpu-apple-macos$macos" -o "$build/$cpu" Power.swift main.swift
+    xcrun swiftc -O -target "$cpu-apple-macos$macos" -o "$build/$cpu" *.swift
 done
 lipo -create "$build/arm64" "$build/x86_64" -output "$contents/MacOS/StayOn"
 codesign --force --sign - "$build/StayOn.app"

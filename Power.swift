@@ -4,7 +4,7 @@ import IOKit.pwr_mgt
 
 /// Turns the two switches into what macOS needs, and keeps that right as the lid, battery and displays change.
 final class Power {
-    /// Called whenever something here may have changed, so the menu bar icon can follow.
+    /// Called whenever something here may have changed, so the icon and the menu can follow.
     var onChange: () -> Void = {}
 
     private let defaults = UserDefaults.standard
@@ -27,11 +27,13 @@ final class Power {
     /// Straight from the kernel, so the icon is right even if something else changed the setting.
     var isSleepBlocked: Bool { powerFlag("SleepDisabled") }
 
+    var lidIsClosed: Bool { powerFlag("AppleClamshellState") }
+
     /// Why the lid switch has no effect right now. Blocking sleep also blocks the emergency sleeps macOS uses
     /// to save open work on an empty battery and to protect a hot Mac, so StayOn steps aside for both.
     var pauseReason: String? {
         if ProcessInfo.processInfo.thermalState == .critical { return "Paused until your Mac cools down" }
-        if batteryIsNearlyEmpty { return "Paused until you plug in" }
+        if let battery = Battery(), !battery.isPluggedIn, battery.percent <= 5 { return "Paused until you plug in" }
         return nil
     }
 
@@ -66,7 +68,7 @@ final class Power {
 
     /// Compares what the switches ask for with what is in effect, and fixes any difference.
     func refresh() {
-        let screenIsVisible = !powerFlag("AppleClamshellState") || hasExternalDisplay
+        let screenIsVisible = !lidIsClosed || hasExternalDisplay
         let shouldBlockSleep = stayAwakeWithLidClosed && pauseReason == nil
 
         if shouldBlockSleep {
@@ -111,15 +113,29 @@ final class Power {
         CGGetOnlineDisplayList(16, &ids, &count)
         return ids.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
     }
+}
 
-    private var batteryIsNearlyEmpty: Bool {
+/// The built-in battery as it is right now.
+struct Battery {
+    let percent: Int
+    let isPluggedIn: Bool
+    let isCharging: Bool
+    /// Nil when plugged in, and right after unplugging, while macOS is still working it out.
+    let timeLeft: Duration?
+
+    /// Nil on a Mac without a battery.
+    init?() {
         let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
         let sources = IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef]
-        return sources.contains { source in
-            let battery = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any]
-            return battery?[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue
-                && battery?[kIOPSCurrentCapacityKey] as? Int ?? 100 <= 5
-        }
+        let battery = sources.lazy
+            .compactMap { IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] }
+            .first { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }
+        guard let battery, let percent = battery[kIOPSCurrentCapacityKey] as? Int else { return nil }
+        self.percent = percent
+        isPluggedIn = battery[kIOPSPowerSourceStateKey] as? String != kIOPSBatteryPowerValue
+        isCharging = battery[kIOPSIsChargingKey] as? Bool ?? false
+        let minutes = battery[kIOPSTimeToEmptyKey] as? Int ?? 0
+        timeLeft = !isPluggedIn && minutes > 0 ? .seconds(minutes * 60) : nil
     }
 }
 

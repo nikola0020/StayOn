@@ -70,21 +70,76 @@ final class SwitchRow: NSView {
     override func mouseUp(with event: NSEvent) { toggle.performClick(nil) }
 }
 
+/// A line of information: what it is on the left, how it is right now on the right.
+final class StatusRow: NSView {
+    private let valueLabel = NSTextField(labelWithString: "")
+    private let text: KeyPath<Status, String?>
+
+    init(_ title: String, _ text: KeyPath<Status, String?>) {
+        self.text = text
+        super.init(frame: .zero)
+        let label = NSTextField(labelWithString: title)
+        label.font = .menuFont(ofSize: 0)
+        label.textColor = .secondaryLabelColor
+        // Digits of equal width keep the text still while the numbers change.
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: label.font!.pointSize, weight: .regular)
+
+        for view in [label, valueLabel] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            view.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 22),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 37),
+            valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 24),
+            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+        ])
+        frame.size = fittingSize
+        autoresizingMask = .width
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(from status: Status) {
+        let value = status[keyPath: text]
+        valueLabel.stringValue = value ?? ""
+        enclosingMenuItem?.isHidden = value == nil
+        frame.size.width = max(frame.width, fittingSize.width)
+    }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let power = Power()
+    private let status: Status
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private lazy var screenRow = SwitchRow("Keep Screen On", symbol: "display", target: self, action: #selector(screenSwitched))
     private lazy var lidRow = SwitchRow("Stay Awake with Lid Closed", symbol: "laptopcomputer", target: self, action: #selector(lidSwitched))
     private lazy var loginRow = SwitchRow("Open at Login", symbol: "power", target: self, action: #selector(loginSwitched))
+    private let nowRows = [StatusRow("Time On", \.timeOn), StatusRow("CPU Temperature", \.temperature), StatusRow("Battery", \.battery)]
+    private let lidCloseRows = [StatusRow("Last Lid Close", \.lastLidClose), StatusRow("Highest Temperature", \.highestTemperature), StatusRow("Battery", \.batteryChange)]
+    private let lidCloseSeparator = NSMenuItem.separator()
+    /// Keeps the status rows current while the menu is open.
+    private var ticker: Timer?
+
+    override init() {
+        status = Status(of: power)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        menu.items = [item(screenRow), item(lidRow), .separator(), item(loginRow)]
+        menu.items = [item(screenRow), item(lidRow), .separator()] + nowRows.map(item)
+            + [lidCloseSeparator] + lidCloseRows.map(item) + [.separator(), item(loginRow)]
         menu.addItem(withTitle: "Quit StayOn", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         menu.delegate = self
         statusItem.menu = menu
 
-        power.onChange = { [unowned self] in updateIcon() }
+        power.onChange = { [unowned self] in
+            updateIcon()
+            status.update()
+            if ticker != nil { updateStatusRows() }
+        }
         power.start()
 
         // It lives in the menu bar, so come back after a restart unless that gets switched off in the menu.
@@ -104,9 +159,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lidRow.isOn = power.stayAwakeWithLidClosed
         lidRow.note = power.stayAwakeWithLidClosed ? power.pauseReason : nil
         loginRow.isOn = SMAppService.mainApp.status == .enabled
+        updateStatusRows()
     }
 
-    private func item(_ row: SwitchRow) -> NSMenuItem {
+    func menuWillOpen(_ menu: NSMenu) {
+        ticker = Timer(timeInterval: 1, repeats: true) { [unowned self] _ in updateStatusRows() }
+        RunLoop.main.add(ticker!, forMode: .common) // the default mode is on hold while a menu is open
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    private func updateStatusRows() {
+        for row in nowRows + lidCloseRows { row.update(from: status) }
+        lidCloseSeparator.isHidden = status.lastLidClose == nil
+    }
+
+    private func item(_ row: NSView) -> NSMenuItem {
         let item = NSMenuItem()
         item.view = row
         return item

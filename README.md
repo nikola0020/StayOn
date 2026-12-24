@@ -6,7 +6,7 @@
 
 A tiny Mac menu bar app with two switches:<br>keep the screen on, and keep the Mac running with the lid closed.
 
-<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar, with switches for Keep Screen On, Stay Awake with Lid Closed and Open at Login">
+<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, then the time on, temperature and battery, the same for the last time the lid was closed, and a switch for Open at Login">
 
 </div>
 
@@ -45,6 +45,17 @@ Click the coffee cup in the menu bar.
 The cup shows what's going on: an outline when everything is off, filled when the screen stays on, steaming when the Mac won't sleep.
 
 The first time you turn on **Stay Awake with Lid Closed**, your Mac asks for your password. [Here is why.](#why-does-it-need-my-password)
+
+Below the switches you can see how it's going:
+
+| Status | What it tells you |
+| --- | --- |
+| **Time On** | How long StayOn has been on. Time the Mac spent asleep doesn't count. |
+| **CPU Temperature** | The average of the processor's own sensors, and whether macOS calls the Mac normal, warm, hot or too hot. |
+| **Battery** | How full it is, and how long it will last. |
+| **Last Lid Close** | How long the lid was closed and if the Mac stayed on, with the highest temperature and the battery before and after. |
+
+On Intel Macs the temperature is just the word, without degrees.
 
 ## Good to know
 
@@ -87,7 +98,7 @@ cd StayOn
 ./build.sh
 ```
 
-This builds the app and installs it. There are two Swift files and no dependencies: [main.swift](main.swift) is the menu, [Power.swift](Power.swift) does the work.
+This builds the app and installs it. There are three Swift files and no dependencies: [main.swift](main.swift) is the menu, [Power.swift](Power.swift) keeps the Mac awake and [Status.swift](Status.swift) keeps track of the numbers.
 
 StayOn is made on an M4 MacBook Air with macOS 26. macOS 15 and Intel Macs should work, but nobody has tried them on a real machine yet, so please [open an issue](https://github.com/nikola0020/StayOn/issues) if something is off.
 
