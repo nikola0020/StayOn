@@ -10,6 +10,8 @@ A tiny Mac menu bar app with two switches:<br>keep the screen on, and keep the M
 
 </div>
 
+<br>
+
 Close your laptop and let Claude Code, a big download or a long build finish.
 
 ## Install
