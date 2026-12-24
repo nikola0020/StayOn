@@ -1,0 +1,94 @@
+<div align="center">
+
+<img src="assets/icon.png" width="128" alt="">
+
+# StayOn
+
+A tiny Mac menu bar app with two switches:<br>keep the screen on, and keep the Mac running with the lid closed.
+
+<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar, with switches for Keep Screen On, Stay Awake with Lid Closed and Open at Login">
+
+</div>
+
+Close your laptop and let Claude Code, a big download or a long build finish.
+
+## Install
+
+Paste this into Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nikola0020/StayOn/main/install.sh | sh
+```
+
+It downloads the latest release, puts StayOn in your Applications folder and opens it. Run it again to update. You can read [the script](install.sh) first, it's short.
+
+### Without Terminal
+
+1. Download [StayOn.zip](https://github.com/nikola0020/StayOn/releases/latest/download/StayOn.zip) and double-click it.
+2. Drag StayOn into your Applications folder and open it. macOS will say it can't verify the app, because it isn't notarized by Apple.
+3. Go to System Settings > Privacy & Security, scroll down to Security and click **Open Anyway**.
+
+Needs macOS 15 or later, on Apple Silicon or Intel.
+
+## Use
+
+Click the coffee cup in the menu bar.
+
+| Switch | What it does |
+| --- | --- |
+| **Keep Screen On** | Stops the screen from turning off by itself. |
+| **Stay Awake with Lid Closed** | Keeps the Mac running after you close it. The screen still turns off. |
+| **Open at Login** | Brings StayOn back after a restart. This one starts switched on. |
+
+The cup shows what's going on: an outline when everything is off, filled when the screen stays on, steaming when the Mac won't sleep.
+
+The first time you turn on **Stay Awake with Lid Closed**, your Mac asks for your password. [Here is why.](#why-does-it-need-my-password)
+
+## Good to know
+
+- **Don't put it in a bag while it's on.** A closed Mac that is still working gets warm, and in a bag the heat has nowhere to go.
+- **Nothing puts the Mac to sleep while the lid switch is on,** not even Sleep in the Apple menu.
+- **It steps aside when it should.** At 5% battery without a charger, or when the Mac gets critically hot, StayOn lets it sleep until that has passed.
+- **It cleans up after itself.** Normal sleep comes back when you turn the switch off or quit StayOn, and also if the app crashes.
+
+## Why does it need my password?
+
+The usual way to keep a Mac awake, which is also what `caffeinate` does, stops working when the lid closes. The setting that still works is `disablesleep` in Apple's own `pmset` tool, and macOS only lets an administrator change it.
+
+So StayOn asks once and adds one rule, in `/etc/sudoers.d/stayon`. It lets your account run these two commands without a password, and nothing else:
+
+```sh
+/usr/bin/pmset -a disablesleep 1
+/usr/bin/pmset -a disablesleep 0
+```
+
+macOS shows the password prompt, so StayOn never sees what you type. It also never connects to the internet.
+
+## Uninstall
+
+Turn off **Open at Login**, quit StayOn from its menu, then run:
+
+```sh
+rm -rf /Applications/StayOn.app
+sudo rm -f /etc/sudoers.d/stayon
+```
+
+If your Mac ever won't sleep after that, `sudo pmset -a disablesleep 0` puts it right.
+
+## Build it yourself
+
+You need Xcode or its command line tools.
+
+```sh
+git clone https://github.com/nikola0020/StayOn.git
+cd StayOn
+./build.sh
+```
+
+This builds the app and installs it. There are two Swift files and no dependencies: [main.swift](main.swift) is the menu, [Power.swift](Power.swift) does the work.
+
+StayOn is made on an M4 MacBook Air with macOS 26. macOS 15 and Intel Macs should work, but nobody has tried them on a real machine yet, so please [open an issue](https://github.com/nikola0020/StayOn/issues) if something is off.
+
+## License
+
+[MIT](LICENSE). The cup in the app icon comes from [Lucide](https://lucide.dev), under [its own license](THIRD-PARTY-NOTICES.txt).
