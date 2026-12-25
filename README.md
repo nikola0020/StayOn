@@ -6,7 +6,7 @@
 
 A tiny Mac menu bar app with two switches:<br>keep the screen on, and keep the Mac running with the lid closed.
 
-<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, then the time on, battery, RAM, temperature and a bar for each processor core, how the last time with the lid closed went, and a switch for Open at Login">
+<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, and Lock Keyboard for Cleaning. Then the time on, battery, temperature and a bar for each processor core, the RAM and the apps that use the most of it, how the last time with the lid closed went, and a switch for Open at Login">
 
 </div>
 
@@ -46,18 +46,31 @@ The cup shows what's going on: an outline when everything is off, filled when th
 
 The first time you turn on **Stay Awake with Lid Closed**, your Mac asks for your password. [Here is why.](#why-does-it-need-my-password)
 
-Below the switches you can see how it's going:
+### Clean the keyboard
+
+Choose **Lock Keyboard for Cleaning**. The screen goes black and no key does anything, so you can wipe away while everything keeps running. Click **Unlock** when you're done.
+
+Go easy on the Touch ID or power button. A press might still lock the screen, and holding it down turns off any Mac.
+
+It needs no permission and can't see what you type in other apps. The keyboard also comes back by itself when the screen locks or turns off, when StayOn quits, and after 5 minutes without anyone touching the Mac.
+
+### See how it's going
+
+Below the switches, the menu shows:
 
 | Status | What it tells you |
 | --- | --- |
 | **Time On** | How long StayOn has been on. Time the Mac spent asleep doesn't count. |
 | **Battery** | How full it is, and how long it will last. |
-| **RAM** | How much memory is in use, counted like Activity Monitor does, and whether macOS calls that normal, high or too high. |
 | **CPU Temperature** | The average of the processor's own sensors, and whether macOS calls the Mac normal, warm, hot or too hot. |
 | **The bars** | One for each processor core. The fuller the bar, the busier the core. The color goes from blue when it's cool to red when it's hot. |
+| **RAM** | How much memory is in use, counted like Activity Monitor does, and whether macOS calls that normal, high or too high. |
+| **The apps** | The five that use the most memory, each with everything it started, like the terminals inside VS Code. |
 | **Last Lid Close** | How long the lid was closed and if the Mac stayed on, with the battery before and after and the highest temperature. |
 
 The fast and the efficient cores each show their own temperature on M2, M3, M4 and the regular M5. On other chips all bars get the color of the average. Intel Macs show the temperature as just the word, without degrees, and often two bars per core.
+
+Together the apps can use more memory than your Mac has. macOS then compresses some of it and moves some to the disk, which makes the Mac slower.
 
 ## Good to know
 
@@ -101,7 +114,7 @@ cd StayOn
 ./build.sh
 ```
 
-This builds the app and installs it. There are three Swift files and no dependencies: [main.swift](main.swift) is the menu, [Power.swift](Power.swift) keeps the Mac awake and [Status.swift](Status.swift) keeps track of the numbers.
+This builds the app and installs it. There are four Swift files and no dependencies: [main.swift](main.swift) is the menu, [Power.swift](Power.swift) keeps the Mac awake, [Status.swift](Status.swift) keeps track of the numbers and [Keyboard.swift](Keyboard.swift) locks the keyboard.
 
 StayOn is made on an M4 MacBook Air with macOS 26. macOS 15 and Intel Macs should work, but nobody has tried them on a real machine yet, so please [open an issue](https://github.com/nikola0020/StayOn/issues) if something is off.
 

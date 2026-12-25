@@ -71,14 +71,12 @@ final class SwitchRow: NSView {
 }
 
 /// A line of information: what it is on the left, how it is right now on the right.
-final class StatusRow: NSView {
-    private let valueLabel = NSTextField(labelWithString: "")
-    private let text: KeyPath<Status, String?>
+class InfoRow: NSView {
+    fileprivate let label = NSTextField(labelWithString: "")
+    fileprivate let valueLabel = NSTextField(labelWithString: "")
 
-    init(_ title: String, _ text: KeyPath<Status, String?>) {
-        self.text = text
+    init() {
         super.init(frame: .zero)
-        let label = NSTextField(labelWithString: title)
         label.font = .menuFont(ofSize: 0)
         label.textColor = .secondaryLabelColor
         // Digits of equal width keep the text still while the numbers change.
@@ -100,12 +98,55 @@ final class StatusRow: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// Shows something about the Mac.
+final class StatusRow: InfoRow {
+    private let text: KeyPath<Status, String?>
+
+    init(_ title: String, _ text: KeyPath<Status, String?>) {
+        self.text = text
+        super.init()
+        label.stringValue = title
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     func update(from status: Status) {
         let value = status[keyPath: text]
         valueLabel.stringValue = value ?? ""
         enclosingMenuItem?.isHidden = value == nil
         frame.size.width = max(frame.width, fittingSize.width)
+    }
+}
+
+/// Shows an app and how much memory it uses.
+final class AppRow: InfoRow {
+    private let icon = NSImageView()
+
+    override init() {
+        super.init()
+        // A long name gets cut off instead of making the menu wider.
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(icon)
+        NSLayoutConstraint.activate([
+            icon.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 23.5),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ app: RunningApp?) {
+        enclosingMenuItem?.isHidden = app == nil
+        guard let app else { return }
+        label.stringValue = app.name
+        valueLabel.stringValue = app.memory.formatted(.number.precision(.fractionLength(1))) + " GB"
+        icon.image = NSWorkspace.shared.icon(forFile: app.path) // every time, because the first one can be a placeholder
     }
 }
 
@@ -204,13 +245,16 @@ final class CoresRow: NSView {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let power = Power()
     private let status: Status
+    private let keyboardLock = KeyboardLock()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private lazy var screenRow = SwitchRow("Keep Screen On", symbol: "display", target: self, action: #selector(screenSwitched))
     private lazy var lidRow = SwitchRow("Stay Awake with Lid Closed", symbol: "laptopcomputer", target: self, action: #selector(lidSwitched))
     private lazy var loginRow = SwitchRow("Open at Login", symbol: "power", target: self, action: #selector(loginSwitched))
-    private let nowRows = [StatusRow("Time On", \.timeOn), StatusRow("Battery", \.battery), StatusRow("RAM", \.memory), StatusRow("CPU Temperature", \.temperature)]
+    private let nowRows = [StatusRow("Time On", \.timeOn), StatusRow("Battery", \.battery), StatusRow("CPU Temperature", \.temperature)]
     private lazy var coresRow = CoresRow(status.measureCores())
+    private let memoryRow = StatusRow("RAM", \.memory)
+    private let appRows = (0..<5).map { _ in AppRow() }
     private let lidCloseRows = [StatusRow("Last Lid Close", \.lastLidClose), StatusRow("Battery", \.batteryChange), StatusRow("Highest Temperature", \.highestTemperature)]
     private let lidCloseSeparator = NSMenuItem.separator()
     /// Keeps the status rows current while the menu is open.
@@ -222,8 +266,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        menu.items = [item(screenRow), item(lidRow), .separator()] + nowRows.map(item) + [item(coresRow)]
-            + [lidCloseSeparator] + lidCloseRows.map(item) + [.separator(), item(loginRow)]
+        let lockItem = NSMenuItem(title: "Lock Keyboard for Cleaning", action: #selector(lockKeyboard), keyEquivalent: "")
+        lockItem.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
+        lockItem.target = self
+        menu.items = [item(screenRow), item(lidRow), lockItem, .separator()]
+        menu.items += nowRows.map(item) + [item(coresRow), .separator()]
+        menu.items += [item(memoryRow)] + appRows.map(item) + [lidCloseSeparator]
+        menu.items += lidCloseRows.map(item) + [.separator(), item(loginRow)]
         menu.addItem(withTitle: "Quit StayOn", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         menu.delegate = self
         statusItem.menu = menu
@@ -243,6 +292,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        keyboardLock.unlock()
         power.stop()
     }
 
@@ -271,7 +321,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateStatusRows() {
-        for row in nowRows + lidCloseRows { row.update(from: status) }
+        for row in nowRows + [memoryRow] + lidCloseRows { row.update(from: status) }
+        let apps = RunningApp.biggest(appRows.count)
+        for (i, row) in appRows.enumerated() { row.update(i < apps.count ? apps[i] : nil) }
         lidCloseSeparator.isHidden = status.lastLidClose == nil
     }
 
@@ -286,6 +338,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : power.keepScreenOn ? "cup.and.saucer.fill"
             : "cup.and.saucer"
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "StayOn")
+    }
+
+    @objc private func lockKeyboard() {
+        keyboardLock.lock()
     }
 
     @objc private func screenSwitched() {
@@ -327,6 +383,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loginRow.isOn = login.status == .enabled
     }
 }
+
+KeyBlock.holdIfAsked()
 
 let delegate = App()
 NSApplication.shared.delegate = delegate

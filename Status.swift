@@ -192,6 +192,53 @@ struct Memory {
 /// For asking macOS about the whole Mac.
 private let host = mach_host_self()
 
+/// An app and the memory it uses, together with everything it started: its helpers, or what runs in a terminal inside it.
+struct RunningApp {
+    let name: String
+    /// Where it is on the disk, which is also where its icon comes from.
+    let path: String
+    /// In gigabytes, and counted like Activity Monitor does. That includes what macOS has compressed or moved to the disk.
+    let memory: Double
+
+    /// The ones that use the most memory. What belongs to macOS itself is not among them, because it doesn't tell.
+    static func biggest(_ count: Int) -> [RunningApp] {
+        var ids = [pid_t](repeating: 0, count: 10_000)
+        ids.removeLast(ids.count - Int(max(proc_listallpids(&ids, Int32(ids.count * 4)), 0)))
+
+        var bytes: [pid_t: UInt64] = [:]
+        for id in ids {
+            var usage = rusage_info_v4()
+            let result = withUnsafeMutablePointer(to: &usage) {
+                $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(id, RUSAGE_INFO_V4, $0) }
+            }
+            if result == 0 { bytes[responsible?(id) ?? id, default: 0] += usage.ri_phys_footprint }
+        }
+
+        // An app can be running more than once.
+        var apps: [String: (path: String, bytes: UInt64)] = [:]
+        for (id, bytes) in bytes {
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let length = Int(proc_pidpath(id, &buffer, 4096))
+            let path = String(decoding: buffer.prefix(length), as: UTF8.self)
+            // Up to the first ".app", so a helper inside an app counts as the app. Not everything is one, like Docker or node.
+            let app = path.range(of: ".app/").map { String(path[..<$0.lowerBound]) + ".app" } ?? path
+            if !app.isEmpty { apps[app, default: (app, 0)].bytes += bytes }
+        }
+        return apps.values.sorted { $0.bytes > $1.bytes }.prefix(count).map { app in
+            let name = FileManager.default.displayName(atPath: app.path)
+            return RunningApp(name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name, path: app.path, memory: Double(app.bytes) / 0x4000_0000)
+        }
+    }
+
+    /// macOS keeps track of which app is behind each process, for its privacy settings. There is no official way to ask,
+    /// so if this ever goes away, every process just counts as its own.
+    private static let responsible: (@convention(c) (pid_t) -> pid_t)? = {
+        let anywhere = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let function = dlsym(anywhere, "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(function, to: (@convention(c) (pid_t) -> pid_t).self)
+    }()
+}
+
 /// Cores of the same kind, the way the menu shows them.
 struct CoreGroup {
     /// Like "Performance". Nil if this Mac has only one kind.
