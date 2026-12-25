@@ -9,7 +9,7 @@ trap 'rm -rf "$build"' EXIT
 contents="$build/StayOn.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp Info.plist "$contents"
-cp AppIcon.icns LICENSE THIRD-PARTY-NOTICES.txt "$contents/Resources"
+cp AppIcon.icns LICENSE THIRD-PARTY-NOTICES.txt install.sh "$contents/Resources"
 
 # One app for both Apple Silicon and Intel.
 macos=$(plutil -extract LSMinimumSystemVersion raw Info.plist)

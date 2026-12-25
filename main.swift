@@ -246,6 +246,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let power = Power()
     private let status: Status
     private let keyboardLock = KeyboardLock()
+    private lazy var dashboard = DashboardWindow(status.history)
+    private let updates = Updates()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private lazy var screenRow = SwitchRow("Keep Screen On", symbol: "display", target: self, action: #selector(screenSwitched))
@@ -257,6 +259,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let appRows = (0..<5).map { _ in AppRow() }
     private let lidCloseRows = [StatusRow("Last Lid Close", \.lastLidClose), StatusRow("Battery", \.batteryChange), StatusRow("Highest Temperature", \.highestTemperature)]
     private let lidCloseSeparator = NSMenuItem.separator()
+    private let updateItem = NSMenuItem(title: "", action: #selector(update), keyEquivalent: "")
     /// Keeps the status rows current while the menu is open.
     private var ticker: Timer?
 
@@ -267,12 +270,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let lockItem = NSMenuItem(title: "Lock Keyboard for Cleaning", action: #selector(lockKeyboard), keyEquivalent: "")
-        lockItem.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
-        lockItem.target = self
+        let dashboardItem = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "")
+        for (item, symbol) in [(lockItem, "keyboard"), (dashboardItem, "chart.xyaxis.line"), (updateItem, "arrow.down.circle")] {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.target = self
+        }
         menu.items = [item(screenRow), item(lidRow), lockItem, .separator()]
         menu.items += nowRows.map(item) + [item(coresRow), .separator()]
         menu.items += [item(memoryRow)] + appRows.map(item) + [lidCloseSeparator]
-        menu.items += lidCloseRows.map(item) + [.separator(), item(loginRow)]
+        menu.items += lidCloseRows.map(item) + [.separator(), dashboardItem, item(loginRow), updateItem]
         menu.addItem(withTitle: "Quit StayOn", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         menu.delegate = self
         statusItem.menu = menu
@@ -283,6 +289,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if ticker != nil { updateStatusRows() }
         }
         power.start()
+        updates.onChange = { [unowned self] in showUpdate() }
+        showUpdate()
+        checkForUpdates()
 
         // It lives in the menu bar, so come back after a restart unless that gets switched off in the menu.
         if !UserDefaults.standard.bool(forKey: "hasLaunched") {
@@ -327,6 +336,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lidCloseSeparator.isHidden = status.lastLidClose == nil
     }
 
+    private func checkForUpdates() {
+        updates.check()
+        Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [unowned self] _ in updates.check() }.tolerance = 60
+    }
+
+    private func showUpdate() {
+        updateItem.isHidden = updates.newVersion == nil
+        updateItem.action = updates.isInstalling ? nil : #selector(update) // without one it is greyed out
+        updateItem.title = updates.isInstalling ? "Updating…" : "Update to StayOn \(updates.newVersion ?? "")"
+    }
+
     private func item(_ row: NSView) -> NSMenuItem {
         let item = NSMenuItem()
         item.view = row
@@ -342,6 +362,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func lockKeyboard() {
         keyboardLock.lock()
+    }
+
+    @objc private func openDashboard() {
+        dashboard.open()
+    }
+
+    @objc private func update() {
+        updates.install()
     }
 
     @objc private func screenSwitched() {

@@ -39,7 +39,8 @@ main() {
         id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null) || id=
         [ "$id" = local.stayon ] || fail "there is already a different app called StayOn in $folder."
         # Give the running copy a moment to switch normal sleep back on before the new one starts.
-        if pkill -f "^$app/"; then sleep 1; fi
+        # The -a also stops it if it is what started this, which is the case for "Update" in its menu.
+        if pkill -a -f "^$app/"; then sleep 1; fi
         rm -rf "$app"
     fi
     mv "$new" "$app"

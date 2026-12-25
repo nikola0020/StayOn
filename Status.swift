@@ -15,33 +15,37 @@ final class Status {
     /// The last time the lid was closed, if its switch was on.
     private var lidClose: LidClose?
     private var lidWasClosed = false
-    private var lidTimer: Timer?
 
-    init(of power: Power) { self.power = power }
+    /// What the dashboard shows.
+    let history = History()
 
-    /// Follows the switches and the lid. Needs to run on every change, and does so by itself while the lid is closed.
+    init(of power: Power) {
+        self.power = power
+        let timer = Timer(timeInterval: 10, repeats: true) { [unowned self] _ in update() }
+        timer.tolerance = 2 // lets macOS do this together with other things, which saves energy
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Follows the switches, the lid and the heat. Runs every 10 seconds by itself, but also needs to on every change.
     func update() {
         if !power.keepScreenOn && !power.stayAwakeWithLidClosed { onTime = nil } else if onTime == nil { onTime = Stopwatch() }
 
         let lidIsClosed = power.lidIsClosed
         if lidIsClosed && !lidWasClosed {
             lidClose = power.stayAwakeWithLidClosed ? LidClose(heat: heat) : nil
-            lidTimer = .scheduledTimer(withTimeInterval: 10, repeats: true) { [unowned self] _ in update() }
         } else if lidWasClosed {
             lidClose?.update(heat)
-            if !lidIsClosed {
-                lidClose?.time.stop()
-                lidTimer?.invalidate()
-            }
+            if !lidIsClosed { lidClose?.time.stop() }
         }
         lidWasClosed = lidIsClosed
+        history.note(heat.celsius, lidIsClosed: lidIsClosed)
     }
 
     // MARK: Right now
 
     var timeOn: String? { onTime.map { text($0.awake) } }
 
-    var temperature: String? { text(heat) }
+    var temperature: String? { heat.description }
 
     var battery: String? {
         guard let battery = Battery() else { return nil }
@@ -84,41 +88,27 @@ final class Status {
         return "\(text(time.total)), \(stayedOn ? "stayed on" : "on for \(text(time.awake))")"
     }
 
-    var highestTemperature: String? { lidClose.map { text($0.highest) } }
+    var highestTemperature: String? { lidClose?.highest.description }
 
     var batteryChange: String? {
         guard let lidClose, let before = lidClose.batteryBefore, let after = lidClose.batteryAfter else { return nil }
         return before == after ? "\(after)%" : "\(before)% → \(after)%"
     }
-
-    // MARK: Texts
-
-    /// Like "42s", "12m", "3h 40m" or "2d 4h", and in English like the rest of the menu.
-    private func text(_ time: Duration) -> String {
-        let units: Set<Duration.UnitsFormatStyle.Unit> = time < .seconds(60) ? [.seconds] : [.days, .hours, .minutes]
-        let style = Duration.UnitsFormatStyle(allowedUnits: units, width: .narrow, maximumUnitCount: 2, fractionalPart: .hide(rounded: .down))
-        return time.formatted(style.locale(Locale(identifier: "en_US")))
-    }
-
-    /// Like "64°C, warm", or just "Warm" if this Mac doesn't give degrees.
-    private func text(_ heat: Heat) -> String {
-        let word = switch heat.verdict {
-        case .nominal: "normal"
-        case .fair: "warm"
-        case .serious: "hot"
-        default: "too hot"
-        }
-        guard let celsius = heat.celsius else { return word.prefix(1).uppercased() + word.dropFirst() }
-        return "\(text(celsius)), \(word)"
-    }
-
-    /// Like "64°C" or "147°F", as chosen in System Settings.
-    private func text(_ celsius: Double) -> String {
-        let unit = UnitTemperature(forLocale: .current, usage: .weather)
-        let degrees = Measurement(value: celsius, unit: UnitTemperature.celsius).converted(to: unit).value
-        return "\(Int(degrees.rounded()))\(unit.symbol)"
-    }
 }
+
+/// Like "42s", "12m", "3h 40m" or "2d 4h", and in English like the rest of the app.
+func text(_ time: Duration) -> String {
+    let units: Set<Duration.UnitsFormatStyle.Unit> = time < .seconds(60) ? [.seconds] : [.days, .hours, .minutes]
+    let style = Duration.UnitsFormatStyle(allowedUnits: units, width: .narrow, maximumUnitCount: 2, fractionalPart: .hide(rounded: .down))
+    return time.formatted(style.locale(Locale(identifier: "en_US")))
+}
+
+/// Like "64°C" or "147°F", as chosen in System Settings.
+func text(_ celsius: Double) -> String { "\(Int(degrees(celsius).rounded()))\(degreesUnit.symbol)" }
+
+func degrees(_ celsius: Double) -> Double { Measurement(value: celsius, unit: UnitTemperature.celsius).converted(to: degreesUnit).value }
+
+private let degreesUnit = UnitTemperature(forLocale: .current, usage: .weather)
 
 /// What went on while the lid was closed.
 struct LidClose {
@@ -144,6 +134,18 @@ struct Heat {
     var level: Double {
         guard let celsius else { return Double(verdict.rawValue + 1) / 4 }
         return min(max((celsius - 40) / 65, 0), 1)
+    }
+
+    /// Like "64°C, warm", or just "Warm" if this Mac doesn't give degrees.
+    var description: String {
+        let word = switch verdict {
+        case .nominal: "normal"
+        case .fair: "warm"
+        case .serious: "hot"
+        default: "too hot"
+        }
+        guard let celsius else { return word.prefix(1).uppercased() + word.dropFirst() }
+        return "\(text(celsius)), \(word)"
     }
 
     /// The highest of both.

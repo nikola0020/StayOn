@@ -6,7 +6,7 @@
 
 A tiny Mac menu bar app with two switches:<br>keep the screen on, and keep the Mac running with the lid closed.
 
-<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, and Lock Keyboard for Cleaning. Then the time on, battery, temperature and a bar for each processor core, the RAM and the apps that use the most of it, how the last time with the lid closed went, and a switch for Open at Login">
+<img src="assets/menu.png" width="720" alt="The StayOn menu under its coffee cup in the menu bar: switches for Keep Screen On and Stay Awake with Lid Closed, and Lock Keyboard for Cleaning. Then the time on, battery, temperature and a bar for each processor core, the RAM and the apps that use the most of it, how the last time with the lid closed went, Open Dashboard, and a switch for Open at Login">
 
 </div>
 
@@ -22,7 +22,9 @@ Paste this into Terminal:
 curl -fsSL https://raw.githubusercontent.com/nikola0020/StayOn/main/install.sh | sh
 ```
 
-It downloads the latest release, puts StayOn in your Applications folder and opens it. Run it again to update. You can read [the script](install.sh) first, it's short.
+It downloads the latest release, puts StayOn in your Applications folder and opens it. You can read [the script](install.sh) first, it's short.
+
+When there is a new version, **Update** shows up in StayOn's menu. One click installs it. If you have 1.3 or older, run the command above once more.
 
 ### Without Terminal
 
@@ -72,6 +74,16 @@ The fast and the efficient cores each show their own temperature on M2, M3, M4 a
 
 Together the apps can use more memory than your Mac has. macOS then compresses some of it and moves some to the disk, which makes the Mac slower.
 
+### Look back
+
+<img src="assets/dashboard.png" width="720" alt="The StayOn dashboard for the last 24 hours. At the top the battery used, how long a full battery lasts, the highest temperature and how long the lid was closed. Below that graphs of the battery, the battery used per hour, the processor's temperature and use, and the RAM">
+
+**Open Dashboard** shows graphs of the last 24 hours, or the last 7, 30 or 90 days. Move the pointer over one of them, and all of them show how it was at that moment. Below the graphs is a list of the last times the lid was closed.
+
+StayOn writes down a line of numbers every minute. macOS keeps about a week of battery levels itself, so that graph has something to show right away. The others start when you install StayOn 1.4.
+
+The history stays on your Mac, in `~/Library/Application Support/StayOn`. Everything older than about three months gets deleted.
+
 ## Good to know
 
 - **Don't put it in a bag while it's on.** A closed Mac that is still working gets warm, and in a bag the heat has nowhere to go.
@@ -91,7 +103,11 @@ So StayOn asks once and adds one rule, in `/etc/sudoers.d/stayon`. It lets your 
 /usr/bin/pmset -a disablesleep 0
 ```
 
-macOS shows the password prompt, so StayOn never sees what you type. It also never connects to the internet.
+macOS shows the password prompt, so StayOn never sees what you type.
+
+## Does it send anything?
+
+No. Once a day it asks GitHub for the number of the latest version, and that is all it uses the internet for. It downloads something only when you click **Update**.
 
 ## Uninstall
 
@@ -99,6 +115,7 @@ Turn off **Open at Login**, quit StayOn from its menu, then run:
 
 ```sh
 rm -rf /Applications/StayOn.app
+rm -rf ~/Library/Application\ Support/StayOn
 sudo rm -f /etc/sudoers.d/stayon
 ```
 
@@ -114,7 +131,17 @@ cd StayOn
 ./build.sh
 ```
 
-This builds the app and installs it. There are four Swift files and no dependencies: [main.swift](main.swift) is the menu, [Power.swift](Power.swift) keeps the Mac awake, [Status.swift](Status.swift) keeps track of the numbers and [Keyboard.swift](Keyboard.swift) locks the keyboard.
+This builds the app and installs it. There are no dependencies, only these Swift files:
+
+| File | What it does |
+| --- | --- |
+| [main.swift](main.swift) | The menu |
+| [Power.swift](Power.swift) | Keeps the Mac awake |
+| [Status.swift](Status.swift) | Measures how the Mac is doing |
+| [History.swift](History.swift) | Writes that down every minute |
+| [Dashboard.swift](Dashboard.swift) | Shows it in graphs |
+| [Keyboard.swift](Keyboard.swift) | Locks the keyboard |
+| [Updates.swift](Updates.swift) | Looks for new versions |
 
 StayOn is made on an M4 MacBook Air with macOS 26. macOS 15 and Intel Macs should work, but nobody has tried them on a real machine yet, so please [open an issue](https://github.com/nikola0020/StayOn/issues) if something is off.
 
